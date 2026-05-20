@@ -1,0 +1,9 @@
+services:
+  servicenow-mcp:
+    build: .
+    container_name: servicenow-mcp
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${SERVICENOW_MCP_PORT:-8080}:8080"
