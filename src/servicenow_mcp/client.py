@@ -39,11 +39,22 @@ class ServiceNowClient:
         self._http = httpx.AsyncClient(
             base_url=cfg.instance_url,
             timeout=cfg.request_timeout,
-            headers={"Accept": "application/json"},
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "servicenow-mcp/1.0",
+            },
+            # Connection pooling for better performance
+            limits=httpx.Limits(
+                max_keepalive_connections=20,
+                max_connections=50,
+                keepalive_expiry=30.0,
+            ),
         )
         self._token: str | None = None
         self._token_expires_at: float = 0.0
         self._sem = asyncio.Semaphore(_MAX_CONCURRENT)
+        self._request_count = 0
+        self._error_count = 0
 
     async def close(self) -> None:
         await self._http.aclose()
@@ -87,6 +98,8 @@ class ServiceNowClient:
         attempt = 0
         retried_for_401 = False
         last_exc: Exception | None = None
+        self._request_count += 1
+        
         while True:
             attempt += 1
             try:
@@ -98,7 +111,12 @@ class ServiceNowClient:
                     )
             except httpx.RequestError as e:
                 last_exc = e
+                self._error_count += 1
                 if attempt > _MAX_RETRIES:
+                    log.error(
+                        "snow %s %s network error after %d attempts: %s",
+                        method, path, attempt, e
+                    )
                     raise ServiceNowError(
                         f"{method} {path} network error after {attempt} attempts: {e}"
                     ) from e
@@ -127,8 +145,14 @@ class ServiceNowClient:
                 continue
 
             if r.status_code == 404:
+                self._error_count += 1
                 raise ServiceNowError(f"404 not found: {method} {path}")
             if r.status_code >= 400:
+                self._error_count += 1
+                log.error(
+                    "snow %s %s -> %d: %s",
+                    method, path, r.status_code, r.text[:200]
+                )
                 raise ServiceNowError(
                     f"{method} {path} -> {r.status_code}: {r.text[:500]}"
                 )
@@ -138,9 +162,19 @@ class ServiceNowClient:
 
     @staticmethod
     async def _backoff(attempt: int) -> None:
-        # 0.5, 1.5, 3.5 ... seconds with a little jitter.
+        # Exponential backoff: 0.5, 1.5, 3.5 ... seconds with jitter
         base = 0.5 * (2 ** (attempt - 1))
-        await asyncio.sleep(base + random.uniform(0, 0.25))
+        jitter = random.uniform(0, 0.25)
+        sleep_time = base + jitter
+        log.debug("backing off for %.2f seconds (attempt %d)", sleep_time, attempt)
+        await asyncio.sleep(sleep_time)
+    
+    def get_stats(self) -> dict[str, int]:
+        """Return client statistics for monitoring."""
+        return {
+            "total_requests": self._request_count,
+            "total_errors": self._error_count,
+        }
 
     async def list_records(
         self,

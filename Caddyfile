@@ -10,7 +10,11 @@
 	admin off
 }
 
-https://{$SERVICENOW_MCP_TLS_HOST:localhost}:{$SERVICENOW_MCP_TLS_PORT:8443} {
+# Fixed container port 8443 - host port mapping controlled via SERVICENOW_MCP_TLS_PORT in docker-compose.yml
+https://{$SERVICENOW_MCP_TLS_HOST:localhost}:8443 {
+	# For production with real certificates, replace with:
+	# tls /etc/caddy/certs/cert.pem /etc/caddy/certs/key.pem
+	# and mount the certificate files into the container
 	tls internal
 
 	reverse_proxy servicenow-mcp:{$SERVICENOW_MCP_PORT:8080} {

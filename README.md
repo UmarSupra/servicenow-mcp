@@ -113,14 +113,28 @@ For local subprocess use, run the stdio transport via `python -m servicenow_mcp`
 
 ## Port handling
 
-There are two ports, both in `.env`. Change them there, nowhere else:
+There are two ports, both configurable in `.env`:
 
 | Env var | Default | Used by |
 |---|---|---|
 | `SERVICENOW_MCP_PORT` | `8080` | the MCP container's uvicorn listener, the in-container `/healthz` healthcheck, the `expose:` in compose, the Caddy upstream target |
-| `SERVICENOW_MCP_TLS_PORT` | `8443` | the published port on the host, the port Caddy listens on inside its container |
+| `SERVICENOW_MCP_TLS_PORT` | `8443` | the published port on the host, mapped to container port 8443 where Caddy listens |
 
-Both files (`docker-compose.yml`, `Caddyfile`, `Dockerfile`, `config.py`) substitute from these env vars at runtime, so editing `.env` is the single source of truth.
+**Important**: The Caddy container always listens on port 8443 internally. The `SERVICENOW_MCP_TLS_PORT` variable controls which HOST port maps to that container port. For example:
+- `SERVICENOW_MCP_TLS_PORT=8443` → host:8443 maps to container:8443
+- `SERVICENOW_MCP_TLS_PORT=443` → host:443 maps to container:8443
+- `SERVICENOW_MCP_TLS_PORT=9443` → host:9443 maps to container:8443
+
+Both the internal MCP port and the external TLS port are fully configurable via `.env` — no code changes needed.
+
+## Cloud deployment
+
+See [ALIBABA_CLOUD_DEPLOYMENT.md](ALIBABA_CLOUD_DEPLOYMENT.md) for detailed instructions on deploying to Alibaba Cloud ECS and connecting to IBM systems, including:
+- Security group configuration
+- TLS certificate setup (self-signed, Let's Encrypt, or custom)
+- IBM integration requirements
+- Network architecture
+- Troubleshooting guide
 
 ## Configuration reference
 
@@ -145,7 +159,8 @@ All config via environment variables (see `.env.example`).
 | `SERVICENOW_MCP_BEARER_TOKEN` | streamable-http | | shared secret; callers send `Authorization: Bearer <token>` |
 | `SERVICENOW_MCP_JSON_RESPONSE` | | `true` | `true` -> plain JSON; `false` -> SSE framing |
 | `SERVICENOW_MCP_STATELESS` | | `true` | `true` -> no session id required per request |
-| `SERVICENOW_MCP_TLS_PORT` | | `8443` | external HTTPS port published by the Caddy sidecar |
+| `SERVICENOW_MCP_TLS_PORT` | | `8443` | external HTTPS port published by the Caddy sidecar on the host |
+| `SERVICENOW_MCP_TLS_HOST` | | `localhost` | hostname for TLS certificate; set to your domain in production |
 | `SERVICENOW_MCP_LOG_LEVEL` | | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 
 ## Local development without Docker

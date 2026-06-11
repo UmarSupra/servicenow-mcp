@@ -10,6 +10,7 @@ import sys
 from .auth import BearerAuthMiddleware
 from .client import ServiceNowClient
 from .config import load_config
+from .rate_limit import RateLimitMiddleware
 from .request_context import install_log_filter
 from .server import build_server
 
@@ -44,6 +45,7 @@ def main() -> None:
         from starlette.responses import JSONResponse
         from starlette.routing import Route
 
+        from .metrics import MetricsMiddleware, get_metrics_response
         from .request_context import RequestIdMiddleware
 
         mcp.settings.host = cfg.host
@@ -57,15 +59,30 @@ def main() -> None:
         async def healthz(_request):
             return JSONResponse({"status": "ok"})
 
+        async def metrics(_request):
+            return get_metrics_response()
+
         app.router.routes.insert(0, Route("/healthz", healthz, methods=["GET"]))
+        app.router.routes.insert(1, Route("/metrics", metrics, methods=["GET"]))
 
         assert cfg.bearer_token is not None
+        
+        # Rate limiting (configurable via env)
+        rate_limit_rpm = int(os.environ.get("SERVICENOW_MCP_RATE_LIMIT_RPM", "60"))
+        rate_limit_burst = int(os.environ.get("SERVICENOW_MCP_RATE_LIMIT_BURST", "10"))
+        app.add_middleware(
+            RateLimitMiddleware,
+            requests_per_minute=rate_limit_rpm,
+            burst_size=rate_limit_burst,
+        )
+        
         app.add_middleware(
             BearerAuthMiddleware,
             token=cfg.bearer_token,
             protected_path=cfg.mcp_path,
         )
         app.add_middleware(RequestIdMiddleware)
+        app.add_middleware(MetricsMiddleware)
 
         _wrap_lifespan_with_client_close(app, client)
 
