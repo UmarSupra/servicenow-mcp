@@ -8,7 +8,7 @@ import os
 import sys
 
 from .auth import BearerAuthMiddleware
-from .client import ServiceNowClient, ServiceNowError
+from .client import ServiceNowClient
 from .config import load_config
 from .request_context import install_log_filter
 from .server import build_server
@@ -55,11 +55,6 @@ def main() -> None:
         app = mcp.streamable_http_app()
 
         async def healthz(_request):
-            try:
-                await client.ping()
-            except ServiceNowError as e:
-                log.warning("healthz: snow unreachable: %s", e)
-                return JSONResponse({"status": "degraded", "detail": str(e)[:200]}, 503)
             return JSONResponse({"status": "ok"})
 
         app.router.routes.insert(0, Route("/healthz", healthz, methods=["GET"]))

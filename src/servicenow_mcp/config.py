@@ -30,8 +30,6 @@ class Config:
     allow_writes: bool
     default_limit: int
     request_timeout: float
-    max_concurrent: int
-    max_retries: int
     transport: Transport
     host: str
     port: int
@@ -68,8 +66,6 @@ def load_config() -> Config:
     allow_writes = _bool_env("SERVICENOW_MCP_ALLOW_WRITES", False)
     default_limit = int(os.environ.get("SERVICENOW_MCP_DEFAULT_LIMIT", "25"))
     request_timeout = float(os.environ.get("SERVICENOW_MCP_REQUEST_TIMEOUT", "30"))
-    max_concurrent = max(1, int(os.environ.get("SERVICENOW_MCP_MAX_CONCURRENT", "10")))
-    max_retries = max(0, int(os.environ.get("SERVICENOW_MCP_MAX_RETRIES", "2")))
 
     transport = os.environ.get("SERVICENOW_MCP_TRANSPORT", "streamable-http").lower()
     if transport not in ("stdio", "streamable-http"):
@@ -111,8 +107,6 @@ def load_config() -> Config:
         allow_writes=allow_writes,
         default_limit=default_limit,
         request_timeout=request_timeout,
-        max_concurrent=max_concurrent,
-        max_retries=max_retries,
         transport=transport,  # type: ignore[arg-type]
         host=host,
         port=port,

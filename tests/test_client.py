@@ -1,4 +1,4 @@
-"""ServiceNow client: retry on 5xx, write allowlist, concurrency cap."""
+"""ServiceNow client: retry on transient errors, outbound concurrency cap."""
 
 from __future__ import annotations
 
@@ -11,48 +11,39 @@ import respx
 from servicenow_mcp.client import ServiceNowClient, ServiceNowError
 
 
-@pytest.fixture
-def fast_cfg(env, monkeypatch):
-    from servicenow_mcp.config import load_config
-
-    monkeypatch.setenv("SERVICENOW_MCP_MAX_RETRIES", "2")
-    return load_config()
-
-
 @respx.mock
-async def test_retries_5xx_then_succeeds(fast_cfg, monkeypatch):
-    # Backoff is fine but slow in CI; squash it.
+async def test_retries_once_then_succeeds(cfg, monkeypatch):
     monkeypatch.setattr(ServiceNowClient, "_backoff", staticmethod(lambda _a: asyncio.sleep(0)))
-    client = ServiceNowClient(fast_cfg)
+    client = ServiceNowClient(cfg)
     route = respx.get("https://example.service-now.com/api/now/table/incident").mock(
         side_effect=[
             httpx.Response(502, text="bad gateway"),
-            httpx.Response(503, text="unavailable"),
             httpx.Response(200, json={"result": [{"sys_id": "abc"}]}),
         ]
     )
     out = await client.list_records("incident")
-    assert route.call_count == 3
+    assert route.call_count == 2
     assert out == [{"sys_id": "abc"}]
     await client.close()
 
 
 @respx.mock
-async def test_gives_up_after_max_retries(fast_cfg, monkeypatch):
+async def test_gives_up_after_one_retry(cfg, monkeypatch):
     monkeypatch.setattr(ServiceNowClient, "_backoff", staticmethod(lambda _a: asyncio.sleep(0)))
-    client = ServiceNowClient(fast_cfg)
-    respx.get("https://example.service-now.com/api/now/table/incident").mock(
+    client = ServiceNowClient(cfg)
+    route = respx.get("https://example.service-now.com/api/now/table/incident").mock(
         return_value=httpx.Response(502, text="bad gateway")
     )
     with pytest.raises(ServiceNowError):
         await client.list_records("incident")
+    assert route.call_count == 2  # initial + 1 retry
     await client.close()
 
 
 @respx.mock
-async def test_network_error_retried(fast_cfg, monkeypatch):
+async def test_network_error_retried(cfg, monkeypatch):
     monkeypatch.setattr(ServiceNowClient, "_backoff", staticmethod(lambda _a: asyncio.sleep(0)))
-    client = ServiceNowClient(fast_cfg)
+    client = ServiceNowClient(cfg)
     respx.get("https://example.service-now.com/api/now/table/incident").mock(
         side_effect=[
             httpx.ConnectError("conn refused"),
@@ -64,33 +55,26 @@ async def test_network_error_retried(fast_cfg, monkeypatch):
     await client.close()
 
 
-async def test_write_allowlist_blocks_unknown_table(cfg):
-    client = ServiceNowClient(cfg)
-    with pytest.raises(ServiceNowError, match="write refused"):
-        await client.create_record("sys_user", {"name": "x"})
-    with pytest.raises(ServiceNowError, match="write refused"):
-        await client.update_record("sys_user", "abc", {"name": "x"})
-    await client.close()
-
-
 @respx.mock
-async def test_write_allowlist_permits_incident(cfg):
+async def test_4xx_not_retried(cfg, monkeypatch):
+    monkeypatch.setattr(ServiceNowClient, "_backoff", staticmethod(lambda _a: asyncio.sleep(0)))
     client = ServiceNowClient(cfg)
-    respx.post("https://example.service-now.com/api/now/table/incident").mock(
-        return_value=httpx.Response(201, json={"result": {"sys_id": "abc", "number": "INC0001"}})
+    route = respx.get("https://example.service-now.com/api/now/table/incident").mock(
+        return_value=httpx.Response(400, text="bad query")
     )
-    out = await client.create_record("incident", {"short_description": "x"})
-    assert out["sys_id"] == "abc"
+    with pytest.raises(ServiceNowError):
+        await client.list_records("incident")
+    assert route.call_count == 1
     await client.close()
 
 
 @respx.mock
-async def test_concurrency_cap_serialises(env, monkeypatch):
-    from servicenow_mcp.config import load_config
-
-    monkeypatch.setenv("SERVICENOW_MCP_MAX_CONCURRENT", "1")
-    cfg = load_config()
+async def test_concurrency_cap_serialises(cfg, monkeypatch):
+    # Force a tiny cap so the test runs fast.
+    monkeypatch.setattr("servicenow_mcp.client._MAX_CONCURRENT", 1)
     client = ServiceNowClient(cfg)
+    # The semaphore was created in __init__, so patch the instance one too.
+    client._sem = asyncio.Semaphore(1)
 
     in_flight = 0
     peak = 0

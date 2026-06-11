@@ -40,17 +40,17 @@ An [MCP](https://modelcontextprotocol.io) server that exposes ServiceNow ITSM, C
 
 ## Design choices
 
-- **Write-protected by default.** Set `SERVICENOW_MCP_ALLOW_WRITES=1` to enable create / update / resolve tools. Defense in depth: the underlying client also refuses writes to any table outside a hardcoded allowlist (`incident`, `problem`, `change_request`).
+- **Write-protected by default.** Set `SERVICENOW_MCP_ALLOW_WRITES=1` to enable create / update / resolve tools. Each write tool hardcodes the table it operates on, so even with writes on, the AI can only mutate `incident`, `problem`, and `change_request`.
 - **Table allowlist on `query_table`.** Prevents the escape hatch from reading `sys_user_role`, `sys_security_acl`, and other privileged tables unless explicitly opted in.
 - **Bearer auth on inbound.** When transport is `streamable-http`, every request to `/mcp` must carry `Authorization: Bearer $SERVICENOW_MCP_BEARER_TOKEN`. Constant-time compare. Required at boot — server refuses to start without it.
 - **TLS via Caddy sidecar.** The MCP container is internal-only; a Caddy sidecar terminates TLS and reverse-proxies to it. Uses Caddy's internal CA by default (swap in real certs for production).
 - **OAuth client credentials recommended.** Basic auth supported for local development only.
 - **JSON response + stateless by default.** The server responds with plain `application/json` (not SSE) and treats every request as independent (no `mcp-session-id` bookkeeping), so any HTTP client — including ones that don't speak SSE or sit behind buffering load balancers / corporate proxies — can talk to it. Flip via env if you need streaming.
 - **Two transports.** `streamable-http` (HTTP, default, Docker-friendly; POST to `/mcp` per the MCP Streamable HTTP spec) and `stdio` (subprocess, local development).
-- **Retries on transient errors.** Outbound calls to ServiceNow retry on 5xx / 429 / network errors with exponential backoff + jitter.
-- **Concurrency cap.** Outbound calls to ServiceNow are capped so a fan-out from the caller can't blow past SNOW's own rate limits.
+- **One transparent retry on transient errors.** Outbound calls to ServiceNow retry once on 5xx / 429 / network errors with a brief backoff — enough to ride out the occasional SNOW blip without burning latency on persistent failures.
+- **Bounded outbound concurrency.** A semaphore caps in-flight calls to ServiceNow so a fan-out from the caller can't blow past SNOW's own rate limits.
 - **Correlation IDs.** `X-Request-Id` is accepted from inbound (or minted), echoed on responses, forwarded to ServiceNow, and stamped on every log line for end-to-end tracing.
-- **Real healthcheck.** `/healthz` performs a cheap SNOW round-trip — the container is only "healthy" if it can actually reach ServiceNow.
+- **Liveness probe at `/healthz`.** Returns 200 if uvicorn is alive. Used by the Docker healthcheck.
 
 ## Quick start
 
@@ -137,8 +137,6 @@ All config via environment variables (see `.env.example`).
 | `SERVICENOW_MCP_ALLOW_WRITES` | | `0` | `1` enables write tools |
 | `SERVICENOW_MCP_DEFAULT_LIMIT` | | `25` | for list-style tools |
 | `SERVICENOW_MCP_REQUEST_TIMEOUT` | | `30` | seconds, per outbound SNOW call |
-| `SERVICENOW_MCP_MAX_CONCURRENT` | | `10` | max in-flight outbound SNOW calls |
-| `SERVICENOW_MCP_MAX_RETRIES` | | `2` | retries on 5xx / 429 / network errors |
 | `SERVICENOW_MCP_TABLE_ALLOWLIST` | | built-in | csv, overrides default |
 | `SERVICENOW_MCP_TRANSPORT` | | `streamable-http` | `streamable-http` or `stdio` |
 | `SERVICENOW_MCP_HOST` | | `0.0.0.0` | streamable-http only |

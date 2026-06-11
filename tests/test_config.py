@@ -34,8 +34,6 @@ def test_defaults_favor_ini_compatibility(cfg):
     assert cfg.stateless_http is True
     assert cfg.transport == "streamable-http"
     assert cfg.mcp_path == "/mcp"
-    assert cfg.max_concurrent == 10
-    assert cfg.max_retries == 2
 
 
 def test_mcp_path_normalised(env, monkeypatch):
