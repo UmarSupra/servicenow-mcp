@@ -1,0 +1,27 @@
+# Reverse proxy terminating TLS in front of the MCP server.
+#
+# Hostname comes from $SERVICENOW_MCP_TLS_HOST (default "localhost"). For
+# production set it to the public DNS name callers will use, and either keep
+# `tls internal` (callers must trust Caddy's CA) or swap in real certs:
+#     tls /etc/caddy/cert.pem /etc/caddy/key.pem
+# (and mount the files into the caddy container).
+{
+	auto_https disable_redirects
+	admin off
+}
+
+https://{$SERVICENOW_MCP_TLS_HOST:localhost}:{$SERVICENOW_MCP_TLS_PORT:8443} {
+	tls internal
+
+	reverse_proxy servicenow-mcp:{$SERVICENOW_MCP_PORT:8080} {
+		flush_interval -1
+		transport http {
+			read_timeout 120s
+		}
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

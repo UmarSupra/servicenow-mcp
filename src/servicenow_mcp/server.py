@@ -13,7 +13,7 @@ from .tools import cmdb, changes, generic, incidents, knowledge, problems, users
 log = logging.getLogger(__name__)
 
 
-def build_server(cfg: Config) -> FastMCP:
+def build_server(cfg: Config) -> tuple[FastMCP, ServiceNowClient]:
     mcp = FastMCP("servicenow-mcp")
     client = ServiceNowClient(cfg)
 
@@ -26,4 +26,4 @@ def build_server(cfg: Config) -> FastMCP:
     generic.register(mcp, client, cfg=cfg)
 
     log.info("tools registered; writes_enabled=%s", cfg.allow_writes)
-    return mcp
+    return mcp, client

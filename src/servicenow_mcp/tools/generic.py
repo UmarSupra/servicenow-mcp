@@ -6,7 +6,7 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from ..client import ServiceNowClient
+from ..client import ServiceNowClient, ServiceNowError
 from ..config import Config
 
 # Default allowlist: tables a network-ops AI plausibly needs to read.
@@ -168,7 +168,7 @@ def register(mcp: FastMCP, client: ServiceNowClient, *, cfg: Config) -> None:
                 limit=min(limit, 100),
             )
             return {"count": len(records), "alerts": records}
-        except Exception as e:
+        except ServiceNowError as e:
             return {
                 "error": (
                     "em_alert query failed "
